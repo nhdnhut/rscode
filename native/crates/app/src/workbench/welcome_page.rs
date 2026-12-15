@@ -246,8 +246,8 @@ impl Workbench {
     /// After a change of the editors: the titles the host's tab model shows for the Welcome page and the Editor
     /// Playground, read as `_buildTabObject` reads `getName` (a walkthrough's title fires no `onDidChangeLabel`).
     pub(super) fn sync_walkthrough_tabs(&mut self) {
-        let paths: Vec<PathBuf> = self.editors.all_tabs().filter(|editor| editor.document().scheme == WALKTHROUGH_SCHEME).map(|editor| editor.document().path.clone()).collect();
-        self.host.walkthrough_tabs = paths.into_iter().map(|path| (path.clone(), self.walkthrough_editor_name(&path))).collect();
+        let tabs = self.editors.all_tabs().filter(|editor| editor.document().scheme == WALKTHROUGH_SCHEME).map(|editor| (editor.document().path.clone(), self.walkthrough_editor_name(&editor.document().path))).collect();
+        self.host.walkthrough_tabs = tabs;
     }
 
     /// `GettingStartedInput.getName`.
@@ -1864,6 +1864,15 @@ mod tests {
         let tab = tabs.last().expect("the host has the page's tab");
         assert_eq!(tab["id"], json!("0~workbench.editors.gettingStartedInput-workbench.editors.gettingStartedInput-walkThrough://vscode_getting_started_page "));
         assert_eq!((&tab["label"], &tab["input"], &tab["editorId"]), (&json!("Welcome"), &json!({ "kind": 0 }), &json!("workbench.editors.gettingStartedInput")));
+        // ExtHostEditors would throw `unknown text editor` on a property change of an editor it was never given.
+        workbench.update(cx, |workbench, _| {
+            let editor = workbench.editors.active().expect("the page is the active editor");
+            assert!(!workbench.host.send_options(editor, json!({ "tabSize": 2 })));
+            workbench.host.send_selection(editor, "keyboard");
+            workbench.host.send_visible_ranges(&workbench.editors);
+        });
+        let sent: Vec<&str> = receiver.try_iter().map(|message| message.method).collect();
+        assert!(sent.iter().all(|method| !method.starts_with("$acceptEditorPropertiesChanged")), "{sent:?}");
     }
 
     /// gettingStarted.css `.gettingStartedContainer:focus-visible`: the focused page draws its focus outline.

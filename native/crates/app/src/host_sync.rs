@@ -512,7 +512,7 @@ impl HostSync {
 
     /// Tells the host where the cursor of the visible editor moved.
     pub fn send_selection(&self, editor: &OpenEditor, source: &str) {
-        if is_not_host_editor(editor) || editor.document().scheme == WALKTHROUGH_SCHEME {
+        if is_not_host_editor(editor) {
             return;
         }
         let selections = json!({ "selections": selections(editor), "source": source });
@@ -689,8 +689,9 @@ impl HostSync {
 fn is_entry(editor: &OpenEditor) -> bool {
     matches!(editor.document().scheme.as_str(), WALKTHROUGH_SCHEME | DIFF_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME | crate::merge_editor::MERGE_EDITOR_SCHEME | NOTEBOOK_EDITOR_SCHEME | TERMINAL_EDITOR_SCHEME | crate::workbench::modal_editor_group::PREFERENCES_EDITOR_SCHEME) || editor.document().open_error.is_some()
 }
+/// An editor the host has no `TextEditor` for: a comment input, the Welcome page and the Editor Playground (`is_entry`).
 fn is_not_host_editor(editor: &OpenEditor) -> bool {
-    editor.document().scheme == crate::workbench::comments::INPUT_SCHEME
+    matches!(editor.document().scheme.as_str(), crate::workbench::comments::INPUT_SCHEME | WALKTHROUGH_SCHEME)
 }
 
 pub fn snapshot_id(editor: &OpenEditor) -> String {
@@ -783,10 +784,10 @@ pub fn tab_id(group: u32, editor: &OpenEditor) -> String {
     // `_generateTabId`: `${groupId}~${editorId}-${typeId}-${resource} `. `GettingStartedInput` is its own editor id,
     // with `GettingStartedInput.RESOURCE`; `WalkThroughInput` has none (`EditorInput.editorId`).
     if editor.document().scheme == WALKTHROUGH_SCHEME {
-        return match editor.document().path == Path::new(GETTING_STARTED_PATH) {
-            true => format!("{group}~{GETTING_STARTED_INPUT}-{GETTING_STARTED_INPUT}-{WALKTHROUGH_SCHEME}://{GETTING_STARTED_PATH} "),
-            false => format!("{group}~undefined-{WALK_THROUGH_INPUT}-{} ", editor.document().uri_string()),
-        };
+        if editor.document().path == Path::new(GETTING_STARTED_PATH) {
+            return format!("{group}~{GETTING_STARTED_INPUT}-{GETTING_STARTED_INPUT}-{WALKTHROUGH_SCHEME}://{GETTING_STARTED_PATH} ");
+        }
+        return format!("{group}~undefined-{WALK_THROUGH_INPUT}-{} ", editor.document().uri_string());
     }
     // Every scheme the file service reads opens as a file editor input; untitled text has its own.
     let type_id = if editor.document().scheme == "untitled" { "workbench.editors.untitledEditorInput" } else { "workbench.editors.files.fileEditorInput" };
@@ -822,9 +823,10 @@ fn tab_dto(group: u32, editor: &OpenEditor, active: bool, sync: &HostSync) -> Va
     // mainThreadEditorTabs.ts `_editorInputToDto`: the Welcome page and the Editor Playground are TabInputKind.UnknownInput.
     if editor.document().scheme == WALKTHROUGH_SCHEME {
         tab["input"] = json!({ "kind": 0 });
-        match editor.document().path == Path::new(GETTING_STARTED_PATH) {
-            true => tab["editorId"] = json!(GETTING_STARTED_INPUT),
-            false => drop(tab.as_object_mut().map(|tab| tab.remove("editorId"))),
+        if editor.document().path == Path::new(GETTING_STARTED_PATH) {
+            tab["editorId"] = json!(GETTING_STARTED_INPUT);
+        } else if let Some(tab) = tab.as_object_mut() {
+            tab.remove("editorId");
         }
         if let Some(title) = sync.walkthrough_tabs.get(&editor.document().path) {
             tab["label"] = json!(title);
