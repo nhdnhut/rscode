@@ -54,13 +54,8 @@ pub fn hide_console(command: &mut Command) {
     let _ = command;
 }
 
-/// The command that starts `program` as an extension host. extensionHostProcess.ts starts `@vscode/native-watchdog`,
-/// a thread that exits the host after its parent dies even while an extension blocks the event loop; Bun cannot load
-/// it (port/notes.md, "Bun (1.4.5) as the extension host runtime"). On Linux, util-linux's `setpriv` sets
-/// `PR_SET_PDEATHSIG` and execs the host, so the kernel kills the host when the thread that spawned it ends: the
-/// session thread, which ends with its session or with the app, also a killed one. `setpriv` keeps the spawn on
-/// `posix_spawn`, where a `pre_exec` hook would fork the whole app. A parent killed in the moment before `setpriv`
-/// arms the signal leaves the host to its parent-pid poll; without `setpriv` the host starts as before.
+/// On Linux, `setpriv --pdeathsig KILL` has the kernel kill the host when the spawning (session) thread ends,
+/// a killed app too: Bun cannot load native-watchdog (port/notes.md, "Bun (1.4.5) as the extension host runtime").
 fn host_command(program: PathBuf) -> Command {
     #[cfg(target_os = "linux")]
     if let Some(setpriv) = setpriv() {
