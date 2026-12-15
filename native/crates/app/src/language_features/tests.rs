@@ -67,7 +67,7 @@ fn an_extension_provider_is_not_asked_about_the_welcome_page() {
     features.register("$registerCodeLensSupport", vec![json!(2), json!(["plaintext"])]);
     features.register("$registerCodeLensSupport", vec![json!(3), json!([{ "language": "*", "hasAccessToAllModels": true }])]);
     let handles = |uri: &Value| features.ordered("$registerCodeLensSupport", &Candidate { uri, language: "plaintext" }).iter().map(|registration| registration.handle).collect::<Vec<_>>();
-    let welcome = json!({ "scheme": crate::workbench::WALKTHROUGH_SCHEME, "authority": "", "path": "vscode_getting_started_page" });
+    let welcome = json!({ "scheme": crate::workbench::welcome_page::WALKTHROUGH_SCHEME, "authority": "", "path": "vscode_getting_started_page" });
     assert_eq!(handles(&welcome), [3]);
     assert_eq!(handles(&file("/notes.txt")), [2, 3, 1]);
 }

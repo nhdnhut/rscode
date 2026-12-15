@@ -4,7 +4,7 @@
 //! `onLanguage` activation languageService.ts sends when a model of a new language is created.
 
 use std::collections::{HashMap, HashSet};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use futures::FutureExt;
 use futures::channel::oneshot;
@@ -25,7 +25,7 @@ use crate::editor::{ContentChanged, EditReason, EditorGroup, OpenEditor, Positio
 use crate::notebook::{CELL_SCHEME, NOTEBOOK_EDITOR_SCHEME};
 use crate::theme::ThemeKind;
 use crate::workbench::terminal_editor::TERMINAL_EDITOR_SCHEME;
-use crate::workbench::{GETTING_STARTED_PATH, WALKTHROUGH_SCHEME};
+use crate::workbench::welcome_page::{GETTING_STARTED_PATH, WALKTHROUGH_SCHEME, is_getting_started_page};
 
 #[derive(Debug)]
 pub struct HostMessage {
@@ -684,8 +684,10 @@ impl HostSync {
 /// `TextEditorSnapshot.id`: the code editor's id and the model's id.
 /// mainThreadDocumentsAndEditors.ts: a comment's reply editor is `isSimpleWidget`, its model a document but no text editor.
 /// An editor placeholder resolved no text model (textFileEditor.ts `handleSetInputError`).
-/// An editor with no text model upstream. `GettingStartedInput` and `WalkThroughInput` are no text editor inputs: an
-/// extension that took the Welcome page for a text document reads `/` as the folder of the active file (rscode#535).
+/// Nor do the Welcome page and the Editor Playground: `GettingStartedInput` is a plain `EditorInput`, and
+/// `WalkThroughInput.resolve` reads its page as a string (`moduleToContent`), where only the `walkThroughSnippet`
+/// code blocks are text models. An extension that took the Welcome page for a document resolved its folder to `/`
+/// (rscode#535).
 fn is_entry(editor: &OpenEditor) -> bool {
     matches!(editor.document().scheme.as_str(), WALKTHROUGH_SCHEME | DIFF_EDITOR_SCHEME | MULTI_DIFF_EDITOR_SCHEME | crate::merge_editor::MERGE_EDITOR_SCHEME | NOTEBOOK_EDITOR_SCHEME | TERMINAL_EDITOR_SCHEME | crate::workbench::modal_editor_group::PREFERENCES_EDITOR_SCHEME) || editor.document().open_error.is_some()
 }
@@ -784,7 +786,7 @@ pub fn tab_id(group: u32, editor: &OpenEditor) -> String {
     // `_generateTabId`: `${groupId}~${editorId}-${typeId}-${resource} `. `GettingStartedInput` is its own editor id,
     // with `GettingStartedInput.RESOURCE`; `WalkThroughInput` has none (`EditorInput.editorId`).
     if editor.document().scheme == WALKTHROUGH_SCHEME {
-        if editor.document().path == Path::new(GETTING_STARTED_PATH) {
+        if is_getting_started_page(&editor.document()) {
             return format!("{group}~{GETTING_STARTED_INPUT}-{GETTING_STARTED_INPUT}-{WALKTHROUGH_SCHEME}://{GETTING_STARTED_PATH} ");
         }
         return format!("{group}~undefined-{WALK_THROUGH_INPUT}-{} ", editor.document().uri_string());
@@ -823,7 +825,7 @@ fn tab_dto(group: u32, editor: &OpenEditor, active: bool, sync: &HostSync) -> Va
     // mainThreadEditorTabs.ts `_editorInputToDto`: the Welcome page and the Editor Playground are TabInputKind.UnknownInput.
     if editor.document().scheme == WALKTHROUGH_SCHEME {
         tab["input"] = json!({ "kind": 0 });
-        if editor.document().path == Path::new(GETTING_STARTED_PATH) {
+        if is_getting_started_page(&editor.document()) {
             tab["editorId"] = json!(GETTING_STARTED_INPUT);
         } else if let Some(tab) = tab.as_object_mut() {
             tab.remove("editorId");
@@ -1018,6 +1020,24 @@ mod tests {
         let delta = &drain(&receiver)[0].args[0];
         assert_eq!(delta["newActiveEditor"], Value::Null);
         assert!(delta.get("addedEditors").is_none());
+    }
+
+    /// rscode#535: an extension resolved `..` of the Welcome page's URI and asked for a recursive watch of the
+    /// filesystem root, because the page reached it as a document.
+    #[test]
+    fn the_welcome_page_is_no_document_and_no_text_editor() {
+        let (sender, receiver) = channel();
+        let mut sync = HostSync::new(sender);
+        let mut group = EditorGroup::default();
+        let mut welcome = document("vscode_getting_started_page", "plaintext");
+        welcome.scheme = crate::workbench::welcome_page::WALKTHROUGH_SCHEME.into();
+        group.open(welcome, false);
+        sync.send_changes(&group, &|editor| options(editor, &crate::default_settings().lock().unwrap(), 1), &|_| false);
+        let sent = drain(&receiver);
+        let methods: Vec<_> = sent.iter().map(|message| message.method).collect();
+        // Its tab reaches the host (mainThreadEditorTabs.ts), its document and its editor do not, so no language
+        // activation and no delta are sent either.
+        assert_eq!(methods, ["$acceptTabOperation"]);
     }
 
     #[test]
