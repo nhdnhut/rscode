@@ -160,6 +160,7 @@ mod notebook_outline;
 mod notebook_status_bar;
 mod notebooks;
 pub(crate) use notebooks::notebook_cells;
+pub(crate) use welcome_page::{GETTING_STARTED_PATH, WALKTHROUGH_SCHEME};
 mod notifications_view;
 mod panel;
 mod part_grid;
@@ -1363,6 +1364,7 @@ impl Workbench {
         self.drop_closed_search_editors();
         self.drop_closed_playground();
         self.sync_terminal_editors(cx);
+        self.sync_walkthrough_tabs();
         self.sync_preferences_editors(cx);
         self.load_search_editor_widget();
         self.find_editor_changed();
