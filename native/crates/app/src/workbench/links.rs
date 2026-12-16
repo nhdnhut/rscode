@@ -1,5 +1,5 @@
 //! links.ts, getLinks.ts and links.css: the providers' links of the active model, underlined; with the
-//! multi-cursor modifier's opposite (Cmd with `editor.multiCursorModifier` alt) a link under the pointer turns
+//! multi-cursor modifier's opposite (Cmd, Ctrl off macOS, with `editor.multiCursorModifier` alt) a link under the pointer turns
 //! `editorLink.activeForeground` with a pointer cursor and a click opens it (`ClickLinkGesture`).
 
 use gpui::{Context, HighlightStyle, Hsla, Modifiers, Task, UnderlineStyle, Window, px};

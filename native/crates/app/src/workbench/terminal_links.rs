@@ -1,4 +1,4 @@
-//! terminalContrib/links: Cmd+click (the `editor.multiCursorModifier` opposite) on a URL or a file path in the
+//! terminalContrib/links: Cmd+click (Ctrl+click off macOS; the `editor.multiCursorModifier` opposite) on a URL or a file path in the
 //! terminal opens it, URLs through terminalUriLinkDetector.ts and paths with their line and column suffix through
 //! terminalLocalLinkDetector.ts. Links are read from the whole wrapped line; the hovered link is underlined while
 //! the modifier is down and shows terminalLinkManager.ts's hover ("Follow link (cmd + click)"). Links of
