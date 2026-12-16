@@ -180,8 +180,8 @@ pub struct InputLook {
 
 /// What Chromium does with Ctrl and a caret or delete key in an `<input>` off macOS: by words, and Home and End to the
 /// value's ends. macOS has these on Option and Cmd, which `input_key_down` takes.
-fn ctrl_edit(os: Os, key: &str, modifiers: Modifiers) -> Option<Box<dyn FnOnce(&mut InputBox)>> {
-    if os == Os::Macintosh || modifiers.alt || modifiers.platform {
+fn ctrl_edit(key: &str, modifiers: Modifiers) -> Option<Box<dyn FnOnce(&mut InputBox)>> {
+    if OS == Os::Macintosh || modifiers.alt || modifiers.platform {
         return None;
     }
     let extend = modifiers.shift;
@@ -604,7 +604,7 @@ impl Workbench {
             return;
         }
         if modifiers.control {
-            if let Some(edit) = ctrl_edit(OS, &keystroke.key, modifiers) {
+            if let Some(edit) = ctrl_edit(&keystroke.key, modifiers) {
                 cx.stop_propagation();
                 self.edit_input_box(id, window, cx, edit);
             }
