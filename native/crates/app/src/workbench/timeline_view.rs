@@ -594,14 +594,15 @@ impl Workbench {
             .collect()
     }
 
-    /// A click on a row (listWidget.ts `MouseController`): Cmd toggles the row in the selection, Shift selects the
+    /// A click on a row (listWidget.ts `MouseController`): Cmd (Ctrl off macOS) toggles the row in the selection, Shift selects the
     /// range from the anchor, a plain click selects and opens it.
     fn click_timeline_row(&mut self, handle: &str, modifiers: Modifiers, click_count: usize, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.timeline.focus.clone(), cx);
+        let multi_select = self.list_click_mode().multi_select(modifiers);
         let view = &mut self.timeline;
         view.focused = Some(handle.to_string());
         cx.notify();
-        if modifiers.platform {
+        if multi_select {
             match view.selected.iter().position(|selected| selected == handle) {
                 Some(index) => drop(view.selected.remove(index)),
                 None => view.selected.push(handle.to_string()),
@@ -667,7 +668,7 @@ impl Workbench {
                 self.timeline.selected.clear();
                 return cx.notify();
             }
-            "a" if modifiers.platform => {
+            "a" if super::explorer_actions::list_multi_select(modifiers) => {
                 cx.stop_propagation();
                 self.timeline.selected = handles;
                 return cx.notify();
