@@ -65,6 +65,9 @@ fn a_zero_width_character_takes_no_room() {
         assert_eq!(layout.column_at(2.8), 4, "{c:?}");
         assert_eq!(crate::editor::column_x(&text, 4, 4), 3., "{c:?}");
         assert_eq!(crate::editor::column_at_visible(&text, 2.8, 4), 4, "{c:?}");
+        // A click on the right half of the char before it, through the layout as `text_position` does.
+        assert_eq!(crate::editor::column_at_visible(&text, layout.model_visible(1.6), 4), 2, "{c:?}");
+        assert_eq!(crate::editor::column_at_visible(&format!("{c}a"), 0., 4), 0, "{c:?}");
 
         let tab = format!("a{c}\tb");
         assert_eq!((crate::editor::visible_column(&tab, 3, 4), crate::editor::column_x(&tab, 3, 4)), (4, 3.), "{c:?}");

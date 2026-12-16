@@ -691,12 +691,13 @@ pub fn set_full_width_columns(columns: f32) {
     FULL_WIDTH_COLUMNS.set(columns);
 }
 
-/// The char index nearest to x `target` in columns, for a click on the text.
+/// The char index nearest to x `target` in columns, for a click on the text. The left one on a tie, as
+/// `LineLayout::position_at`: a zero-width char starts and ends at one x, and the caret goes before it.
 pub fn column_at_visible(line: &str, target: f32, tab_size: usize) -> usize {
     let (mut visible, mut x) = (0, 0.);
     for (index, c) in line.chars().enumerate() {
         let width = char_advance(c, visible, tab_size);
-        if target < x + width / 2. {
+        if target <= x + width / 2. {
             return index;
         }
         x += width;
