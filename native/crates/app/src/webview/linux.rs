@@ -272,7 +272,8 @@ impl Offscreen {
             }
             moved && state.keyboard
         };
-        // It took the keyboard before it had a window, so the view that had it there still does.
+        // It took the keyboard before it was placed in this window (the first placement, or a move from another window), so
+        // a view here may still have it.
         if placed_with_keyboard {
             self.release_other_views();
         }
