@@ -629,7 +629,7 @@ impl Workbench {
 
     /// The tree's keys (listWidget.ts `KeyboardController`, listCommands.ts and the type navigation): arrows, Home,
     /// End and the page keys move the focus and the selection (Shift extends it), Enter opens, Escape clears the
-    /// selection, Cmd+A selects every row, a letter focuses the next row whose label starts with what was typed.
+    /// selection, Cmd+A (Ctrl+A off macOS) selects every row, a letter focuses the next row whose label starts with what was typed.
     fn timeline_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let modifiers = keystroke.modifiers;
