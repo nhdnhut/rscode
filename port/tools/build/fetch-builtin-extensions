@@ -35,6 +35,13 @@ jq -r '(.builtInExtensions // []) + (.portBuiltInExtensions // []) | .[] | "\(.n
     rm -rf "$vsix" "$unpacked"
     echo "$name $version $target"
   fi
+  # js-debug bundles the experimentation client (vscode-tas-client), which the host cannot serve as an inert module. It
+  # stays off while `env.isTelemetryEnabled` is false; its endpoint goes too, so no build holds one (telemetry-source-check).
+  bundle=$folder/$name/src/extension.js
+  if [[ $name == ms-vscode.js-debug ]] && grep -q 'https://default\.exp-tas\.com/vscode/ab' "$bundle"; then
+    LC_ALL=C sed 's#https://default\.exp-tas\.com/vscode/ab##g' "$bundle" >"$bundle.tmp"
+    mv "$bundle.tmp" "$bundle"
+  fi
   # port/product.json may narrow an extension's activation events: tombi's `workspaceContains:**/*.toml` searched every
   # opened folder and started its server with no TOML file open.
   if [[ $events != null ]]; then
