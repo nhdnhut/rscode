@@ -244,6 +244,28 @@ pub(super) fn on_workbench<R>(this: &WeakEntity<Workbench>, cx: &mut AsyncWindow
 }
 
 impl Workbench {
+    /// debugService.ts `showError`: an error dialog with the error's action, then Open 'launch.json' and Cancel; the
+    /// picked button's command runs. The start does not wait for it, so the members of a compound after this one start
+    /// meanwhile, as upstream starts them together.
+    fn show_debug_error(&mut self, message: String, action: (String, &'static str, Vec<Value>), window: &mut Window, cx: &mut Context<Self>) {
+        let (label, command, args) = action;
+        let configure = crate::nls::localize_args("vs/workbench/contrib/debug/browser/debugCommands#openLaunchJson", "Open '{0}'", &["launch.json"]);
+        let cancel = crate::nls::localize_key(Some("vs/platform/dialogs/common/dialogs#cancelButton"), "Cancel");
+        let answer = crate::dialog::show_message_box(window, crate::dialog::InTests::Refuse, gpui::PromptLevel::Critical, &message, None, &[&label, &configure, &cancel], None, cx);
+        cx.spawn_in(window, async move |workbench, cx| {
+            let Ok((picked, _)) = answer.await else { return };
+            let run = match picked {
+                0 => Some((command, args)),
+                1 => Some(("workbench.action.debug.configure", Vec::new())),
+                _ => None,
+            };
+            if let Some((command, args)) = run {
+                let _ = workbench.update_in(cx, |workbench, window, cx| drop(workbench.execute_command(command, args, window, cx)));
+            }
+        })
+        .detach();
+    }
+
     /// MainThreadDebugService's methods.
     pub(crate) fn handle_debug_request(&mut self, request: ForwardedRequest, window: &mut Window, cx: &mut Context<Self>) -> Outcome {
         let args = request.args;
@@ -1701,22 +1723,6 @@ async fn create_session(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContex
     }
 }
 
-/// debugService.ts `showError`: an error dialog with the error's action, then Open 'launch.json' and Cancel. Answers
-/// whether the error's action was picked; Open 'launch.json' runs here.
-async fn show_error(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContext, message: String, action: Option<String>) -> Result<bool, String> {
-    let configure = crate::nls::localize_args("vs/workbench/contrib/debug/browser/debugCommands#openLaunchJson", "Open '{0}'", &["launch.json"]);
-    let cancel = crate::nls::localize_key(Some("vs/platform/dialogs/common/dialogs#cancelButton"), "Cancel");
-    let mut buttons: Vec<&str> = action.iter().map(String::as_str).collect();
-    buttons.extend([configure.as_str(), &cancel]);
-    let answer = on_workbench(this, cx, |_, window, cx| crate::dialog::show_message_box(window, crate::dialog::InTests::Refuse, gpui::PromptLevel::Critical, &message, None, &buttons, None, cx))?;
-    let picked = answer.await.map_or(buttons.len() - 1, |(picked, _)| picked);
-    let configure_index = usize::from(action.is_some());
-    if picked == configure_index {
-        on_workbench(this, cx, |workbench, window, cx| drop(workbench.execute_command("workbench.action.debug.configure", Vec::new(), window, cx)))?;
-    }
-    Ok(action.is_some() && picked == 0)
-}
-
 /// debugAdapterManager.ts `guessDebugger`: the debuggers interested in the active editor's language, picked when
 /// more than one; remembered per file in `chosenEnvironments`. A "More {0} options..." pick also answers the
 /// dynamic configuration picked and its folder.
@@ -1960,9 +1966,7 @@ async fn finish_session(this: &WeakEntity<Workbench>, cx: &mut AsyncWindowContex
         // debugService.ts `createSession`: the error offers the extensions that contribute the type (rscode#538).
         let debug_type = config["type"].as_str().unwrap_or_default().to_owned();
         let install = crate::nls::localize_args("vs/workbench/contrib/debug/browser/debugService#installAdditionalDebuggers", "Install {0} Extension", &[&debug_type]);
-        if show_error(this, cx, message, Some(install)).await? {
-            on_workbench(this, cx, |workbench, window, cx| drop(workbench.execute_command("debug.installAdditionalDebuggers", vec![json!(debug_type)], window, cx)))?;
-        }
+        on_workbench(this, cx, |workbench, window, cx| workbench.show_debug_error(message, (install, "debug.installAdditionalDebuggers", vec![json!(debug_type)]), window, cx))?;
         return Ok(false);
     }
     let session_id = on_workbench(this, cx, |workbench, _, cx| {
