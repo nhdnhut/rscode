@@ -188,7 +188,10 @@ impl Workbench {
     /// `$createWebviewPanel`: the panel opens pinned in the group of its view column and, unless `preserveFocus`,
     /// takes the focus.
     fn create_webview_panel(&mut self, args: &[Value], window: &mut Window, cx: &mut Context<Self>) {
-        let (extension, handle, view_type, init, show) = (&args[0], args[1].as_str().unwrap_or_default(), args[2].as_str().unwrap_or_default(), &args[3], &args[4]);
+        // A short call from an extension reaches upstream as undefined per field, not a crash, so read tolerantly (#816).
+        const NULL: Value = Value::Null;
+        let at = |index: usize| args.get(index).unwrap_or(&NULL);
+        let (extension, handle, view_type, init, show) = (at(0), at(1).as_str().unwrap_or_default(), at(2).as_str().unwrap_or_default(), at(3), at(4));
         // mainThreadWebviewPanels.ts opens the panel with `providedViewType: viewType`, the `providerId` of its resource:
         // an `editor/title` command gets that resource, and Claude Code opens another chat tab only when its path names
         // the view type (`claudeVSCodePanel`), refocusing the open one otherwise.
@@ -900,7 +903,11 @@ impl Workbench {
         let resource = &self.webview_panel(path)?.custom.as_ref()?.resource;
         let scheme = resource["scheme"].as_str()?;
         let has_provider = self.has_file_system_provider(scheme) || scheme == exthost::main_thread_files::DEBUG_MEMORY_SCHEME;
-        has_provider.then(|| (scheme.to_owned(), PathBuf::from(resource["path"].as_str().unwrap_or_default())))
+        has_provider.then(|| {
+            // uri.ts uriToFsPath turns file URI drive letters and UNC authorities into disk paths.
+            let path = if scheme == "file" { PathBuf::from(crate::uri::json_fs_path(resource)) } else { PathBuf::from(resource["path"].as_str().unwrap_or_default()) };
+            (scheme.to_owned(), path)
+        })
     }
 
     pub(super) fn webview_panel(&self, path: &Path) -> Option<&WebviewPanel> {
