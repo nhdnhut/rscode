@@ -1157,7 +1157,6 @@ mod tests {
     fn the_tab_badge_counts_no_hints(cx: &mut gpui::TestAppContext) {
         let (workbench, cx, _, _) = crate::workbench::goto_symbol::tests::open(cx, "problems-badge", "one\ntwo\n");
         workbench.update(cx, |workbench, _| {
-            const HINT: u8 = 1;
             let resource = workbench.editors.active().unwrap().document().uri_string();
             let marker = |severity: u8| json!({ "severity": severity, "message": "m", "startLineNumber": 1, "startColumn": 1, "endLineNumber": 1, "endColumn": 2 });
             let badge = workbench.panel.views.iter().find(|view| view.id == MARKERS_CONTAINER_ID).unwrap().badge;
@@ -1165,7 +1164,7 @@ mod tests {
                 workbench.diagnostics.service.change_one("test", &resource, &severities.iter().map(|severity| marker(*severity)).collect::<Vec<_>>(), false);
                 badge(workbench).unwrap().number
             };
-            assert_eq!([count(&[ERROR, HINT]), count(&[ERROR, WARNING, INFO, HINT]), count(&[HINT])], [1, 3, 0]);
+            assert_eq!([count(&[ERROR, crate::markers::HINT]), count(&[ERROR, WARNING, INFO, crate::markers::HINT]), count(&[crate::markers::HINT])], [1, 3, 0]);
         });
     }
 
