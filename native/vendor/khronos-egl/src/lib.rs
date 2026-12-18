@@ -579,7 +579,7 @@ mod egl1_0 {
 				{
 					Ok(count as usize)
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -643,7 +643,7 @@ mod egl1_0 {
 						configs.set_len(count as usize);
 						Ok(())
 					} else {
-						Err(self.get_error().unwrap())
+						Err(self.error_or(Error::BadAccess))
 					}
 				}
 			}
@@ -699,7 +699,7 @@ mod egl1_0 {
 				{
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -732,7 +732,7 @@ mod egl1_0 {
 				if context != NO_CONTEXT {
 					Ok(Context(context))
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -758,7 +758,7 @@ mod egl1_0 {
 				if surface != NO_SURFACE {
 					Ok(Surface(surface))
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -790,7 +790,7 @@ mod egl1_0 {
 			if surface != NO_SURFACE {
 				Ok(Surface(surface))
 			} else {
-				Err(self.get_error().unwrap())
+				Err(self.error_or(Error::BadAccess))
 			}
 		}
 
@@ -828,7 +828,7 @@ mod egl1_0 {
 			if surface != NO_SURFACE {
 				Ok(Surface(surface))
 			} else {
-				Err(self.get_error().unwrap())
+				Err(self.error_or(Error::BadAccess))
 			}
 		}
 
@@ -838,7 +838,7 @@ mod egl1_0 {
 				if self.api.eglDestroyContext(display.as_ptr(), ctx.as_ptr()) == TRUE {
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -853,7 +853,7 @@ mod egl1_0 {
 				{
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -876,7 +876,7 @@ mod egl1_0 {
 				{
 					Ok(value)
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -911,7 +911,7 @@ mod egl1_0 {
 				{
 					Ok(count as usize)
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -961,7 +961,7 @@ mod egl1_0 {
 						configs.set_len(count as usize);
 						Ok(())
 					} else {
-						Err(self.get_error().unwrap())
+						Err(self.error_or(Error::BadAccess))
 					}
 				}
 			}
@@ -1035,6 +1035,13 @@ mod egl1_0 {
 			}
 		}
 
+		/// The error of a call that failed. A driver can fail a call without setting an EGL error, as NVIDIA's
+		/// `eglGetPlatformDisplay` does (rscode#1089), where `get_error` returns `None`: that reads as `fallback`,
+		/// where the crate unwrapped it and so panicked.
+		pub(crate) fn error_or(&self, fallback: Error) -> Error {
+			self.get_error().unwrap_or(fallback)
+		}
+
 		/// Return a GL or an EGL extension function.
 		pub fn get_proc_address(&self, procname: &str) -> Option<extern "system" fn()> {
 			unsafe {
@@ -1062,7 +1069,7 @@ mod egl1_0 {
 				{
 					Ok((major, minor))
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1092,7 +1099,7 @@ mod egl1_0 {
 				if self.api.eglMakeCurrent(display.as_ptr(), draw, read, ctx) == TRUE {
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1113,7 +1120,7 @@ mod egl1_0 {
 				{
 					Ok(value)
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1136,7 +1143,7 @@ mod egl1_0 {
 				if !c_str.is_null() {
 					Ok(CStr::from_ptr(c_str))
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1159,7 +1166,7 @@ mod egl1_0 {
 				{
 					Ok(value)
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1170,7 +1177,7 @@ mod egl1_0 {
 				if self.api.eglSwapBuffers(display.as_ptr(), surface.as_ptr()) == TRUE {
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1181,7 +1188,7 @@ mod egl1_0 {
 				if self.api.eglTerminate(display.as_ptr()) == TRUE {
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1192,7 +1199,7 @@ mod egl1_0 {
 				if self.api.eglWaitGL() == TRUE {
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1203,7 +1210,7 @@ mod egl1_0 {
 				if self.api.eglWaitNative(engine) == TRUE {
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1252,7 +1259,7 @@ mod egl1_1 {
 				{
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1272,7 +1279,7 @@ mod egl1_1 {
 				{
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1293,7 +1300,7 @@ mod egl1_1 {
 				{
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1305,7 +1312,7 @@ mod egl1_1 {
 				if self.api.eglSwapInterval(display.as_ptr(), interval) == TRUE {
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1383,7 +1390,7 @@ mod egl1_2 {
 				if self.api.eglBindAPI(api) == TRUE {
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1418,7 +1425,7 @@ mod egl1_2 {
 				if surface != NO_SURFACE {
 					Ok(Surface::from_ptr(surface))
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1429,7 +1436,7 @@ mod egl1_2 {
 				if self.api.eglReleaseThread() == TRUE {
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1440,7 +1447,7 @@ mod egl1_2 {
 				if self.api.eglWaitClient() == TRUE {
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1634,7 +1641,7 @@ mod egl1_5 {
 			if sync != NO_SYNC {
 				Ok(Sync(sync))
 			} else {
-				Err(self.get_error().unwrap())
+				Err(self.error_or(Error::BadAccess))
 			}
 		}
 
@@ -1648,7 +1655,7 @@ mod egl1_5 {
 			if self.api.eglDestroySync(display.as_ptr(), sync.as_ptr()) == TRUE {
 				Ok(())
 			} else {
-				Err(self.get_error().unwrap())
+				Err(self.error_or(Error::BadAccess))
 			}
 		}
 
@@ -1671,7 +1678,7 @@ mod egl1_5 {
 			if status != FALSE as Int {
 				Ok(status)
 			} else {
-				Err(self.get_error().unwrap())
+				Err(self.error_or(Error::BadAccess))
 			}
 		}
 
@@ -1697,7 +1704,7 @@ mod egl1_5 {
 			{
 				Ok(value)
 			} else {
-				Err(self.get_error().unwrap())
+				Err(self.error_or(Error::BadAccess))
 			}
 		}
 
@@ -1728,7 +1735,7 @@ mod egl1_5 {
 				if image != NO_IMAGE {
 					Ok(Image(image))
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1739,7 +1746,7 @@ mod egl1_5 {
 				if self.api.eglDestroyImage(display.as_ptr(), image.as_ptr()) == TRUE {
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
@@ -1776,7 +1783,7 @@ mod egl1_5 {
 			if display != NO_DISPLAY {
 				Ok(Display::from_ptr(display))
 			} else {
-				Err(self.get_error().unwrap())
+				Err(self.error_or(Error::BadDisplay))
 			}
 		}
 
@@ -1813,7 +1820,7 @@ mod egl1_5 {
 			if surface != NO_SURFACE {
 				Ok(Surface::from_ptr(surface))
 			} else {
-				Err(self.get_error().unwrap())
+				Err(self.error_or(Error::BadAccess))
 			}
 		}
 
@@ -1850,7 +1857,7 @@ mod egl1_5 {
 			if surface != NO_SURFACE {
 				Ok(Surface::from_ptr(surface))
 			} else {
-				Err(self.get_error().unwrap())
+				Err(self.error_or(Error::BadAccess))
 			}
 		}
 
@@ -1863,7 +1870,7 @@ mod egl1_5 {
 				if self.api.eglWaitSync(display.as_ptr(), sync.as_ptr(), flags) == TRUE {
 					Ok(())
 				} else {
-					Err(self.get_error().unwrap())
+					Err(self.error_or(Error::BadAccess))
 				}
 			}
 		}
