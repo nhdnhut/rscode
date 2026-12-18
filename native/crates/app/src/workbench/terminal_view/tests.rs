@@ -75,7 +75,7 @@ fn a_tab_row_is_inset_and_its_label_is_one_line_of_text(cx: &mut gpui::TestAppCo
 /// The quiet-fail ui-pair: a 710px panel fits 97 columns in the reference, Menlo 12 at 2x taking 14 device pixels.
 #[test]
 fn columns_divide_by_the_rendered_cell_not_the_advance() {
-    let metrics = super::grid::CellMetrics { family: "Menlo".into(), font_size: 12., bold_weight: FontWeight::BOLD, normal_weight: FontWeight::NORMAL, line_height: 1., letter_spacing: 0., cell_width: 7., dom_cell_width: 7.2, cell_height: 16., descent: 3.3, scale: 2. };
+    let metrics = super::grid::CellMetrics { family: "Menlo".into(), fallbacks: None, font_size: 12., bold_weight: FontWeight::BOLD, normal_weight: FontWeight::NORMAL, line_height: 1., letter_spacing: 0., cell_width: 7., dom_cell_width: 7.2, cell_height: 16., descent: 3.3, scale: 2. };
     assert_eq!(metrics.grid_size(710. - super::grid::GUTTER - super::grid::SCROLLBAR_WIDTH_MODERN, 196.), (97, 12));
 }
 
@@ -163,6 +163,60 @@ fn dragging_the_single_terminal_tab_over_an_editor_group_moves_it_into_the_group
         assert!(workbench.terminal_view.group_instances().is_empty(), "the dragged terminal left the panel");
         assert_eq!(workbench.active_terminal_editor(), Some(id), "and opened in the group the drop was over");
     });
+}
+
+/// terminalInstance.ts `TerminalInstanceDragAndDropController.onDrop`: files dropped from the file manager focus the
+/// terminal under the pointer and type the first one's path, quoted for its shell (`sendPath(path, false)`), unexecuted.
+#[gpui::test]
+fn a_file_dropped_from_finder_types_its_quoted_path_at_the_prompt(cx: &mut gpui::TestAppContext) {
+    let (workbench, cx) = workbench_with_terminals(1, cx);
+    cx.update(|window, _| window.activate_window());
+    let (id, center) = workbench.update_in(cx, |workbench, window, cx| {
+        let id = workbench.terminal_view.group_instances()[0][0];
+        workbench.terminal_view.instance_mut(id).unwrap().recording = Some(crate::terminal::Recording { events: Vec::new(), last_event: std::time::Instant::now() });
+        window.blur(cx);
+        (id, workbench.terminal_view.pane_bounds[&id].center())
+    });
+    cx.run_until_parked();
+    let paths = gpui::ExternalPaths(["/tmp/a folder/it's.txt", "/tmp/second.txt"].into_iter().map(std::path::PathBuf::from).collect());
+    cx.simulate_event(gpui::FileDropEvent::Entered { position: center, paths });
+    cx.simulate_event(gpui::FileDropEvent::Pending { position: center });
+    cx.simulate_event(gpui::FileDropEvent::Submit { position: center });
+    cx.run_until_parked();
+    workbench.update_in(cx, |workbench, window, _| {
+        assert!(workbench.terminal_view.focus.is_focused(window), "the drop focuses the terminal");
+        let instance = workbench.terminal_view.instance_mut(id).unwrap();
+        let quoted = instance.prepare_path_for_shell("/tmp/a folder/it's.txt");
+        assert_ne!(quoted, "/tmp/a folder/it's.txt", "the shell reads the path back quoted");
+        let events = instance.recording.take().unwrap().events;
+        assert_eq!(events, vec![serde_json::json!({ "type": "sendText", "data": quoted })], "only the first path, without a carriage return");
+    });
+}
+
+/// editorDropTarget.ts: a terminal editor registers no drop target, so the group's overlay covers it and takes a file
+/// from the file manager, opening it, rather than the terminal typing its path.
+#[gpui::test]
+fn a_file_dropped_on_a_terminal_editor_opens_in_its_group(cx: &mut gpui::TestAppContext) {
+    let file = std::env::temp_dir().join(format!("code-gpui-terminal-editor-drop-{}.txt", std::process::id()));
+    std::fs::write(&file, "dropped\n").unwrap();
+    let (workbench, cx) = workbench_with_terminals(0, cx);
+    cx.update(|window, _| window.activate_window());
+    workbench.update_in(cx, |workbench, window, cx| workbench.execute_command("workbench.action.createTerminalEditor", Vec::new(), window, cx));
+    cx.run_until_parked();
+    let (id, center) = workbench.update_in(cx, |workbench, _, _| {
+        let id = workbench.active_terminal_editor().expect("a terminal editor");
+        workbench.terminal_view.instance_mut(id).unwrap().recording = Some(crate::terminal::Recording { events: Vec::new(), last_event: std::time::Instant::now() });
+        (id, workbench.terminal_view.pane_bounds[&id].center())
+    });
+    cx.simulate_event(gpui::FileDropEvent::Entered { position: center, paths: gpui::ExternalPaths([file.clone()].into_iter().collect()) });
+    cx.simulate_event(gpui::FileDropEvent::Pending { position: center });
+    cx.simulate_event(gpui::FileDropEvent::Submit { position: center });
+    cx.run_until_parked();
+    workbench.update_in(cx, |workbench, _, _| {
+        assert_eq!(workbench.terminal_view.instance_mut(id).unwrap().recording.take().unwrap().events, Vec::<serde_json::Value>::new(), "the terminal types nothing");
+        assert_eq!(workbench.editors.active().map(|editor| editor.document().path.clone()), Some(file.clone()), "the file opens in the group");
+    });
+    std::fs::remove_file(&file).unwrap();
 }
 
 /// terminalResizeDimensionsOverlay.ts hides `cols x rows` on a 500ms timeout, not on the next frame that happens to paint.
