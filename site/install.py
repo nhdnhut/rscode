@@ -10,12 +10,13 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 from pathlib import Path
 from urllib.request import urlopen
 
 REPO = "rokartur/rscode"
 WINGET_ID = "rokartur.RSCode"
-MANAGERS = {"deb": "apt-get", "rpm": "dnf", "flatpak": "flatpak", "snap": "snap", "nix": "nix"}
+MANAGERS = {"deb": "apt-get", "rpm": "dnf", "pacman": "pacman", "flatpak": "flatpak", "snap": "snap", "nix": "nix"}
 
 
 # Match the site's Rust orange, with a close xterm palette fallback.
@@ -81,6 +82,10 @@ def architecture(machine):
     return arch[machine.lower()]
 
 
+class PacmanUnavailable(ValueError):
+    """The latest stable release predates Arch packages."""
+
+
 def download(directory, arch, kind):
     status("Release", "Checking GitHub for updates")
     with urlopen(f"https://api.github.com/repos/{REPO}/releases/latest", timeout=30) as response:
@@ -96,6 +101,8 @@ def download(directory, arch, kind):
     else:
         name = f"RSCode-{version}-linux-{arch}.{kind}"
     asset = next((a for a in release["assets"] if a["name"] == name), {})
+    if kind == "pacman" and not asset:
+        raise PacmanUnavailable(f"No Arch package for {tag} on {arch}.")
     digest = asset.get("digest")
     if not digest or not re.fullmatch(r"sha256:[a-f0-9]{64}", digest):
         raise ValueError(f"Missing package or SHA-256 digest for {name}.")
@@ -119,16 +126,64 @@ def download(directory, arch, kind):
     return package
 
 
+def wait_for_install(process):
+    if not sys.stdout.isatty() or os.getenv("TERM") == "dumb":
+        return process.wait()
+    frames = glyph("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", "|/-\\")
+    start = time.monotonic()
+    frame = 0
+    line = ""
+    try:
+        while True:
+            try:
+                return process.wait(timeout=0.12)
+            except subprocess.TimeoutExpired:
+                minutes, seconds = divmod(int(time.monotonic() - start), 60)
+                indent = " " * (12 if width() >= 42 else 4)
+                line = f"{indent}{frames[frame % len(frames)]}  {minutes:02}:{seconds:02}"
+                print("\r" + paint(line, ORANGE), end="", flush=True)
+                frame += 1
+    finally:
+        if line:
+            print("\r" + " " * len(line) + "\r", end="", flush=True)
+
+
+def execute(args, name):
+    # A file keeps memory bounded even for verbose installers. Keep it only on failure.
+    with (
+        tempfile.TemporaryFile() as output,
+        subprocess.Popen(
+            args, stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT
+        ) as process,
+    ):
+        try:
+            code = wait_for_install(process)
+        except BaseException:
+            process.kill()
+            raise
+        if code:
+            output.seek(0)
+            with tempfile.NamedTemporaryFile(prefix="rscode-", suffix=".log", delete=False) as log:
+                shutil.copyfileobj(output, log)
+            raise ValueError(f"{name} failed (exit {code}). See {log.name} for details.")
+
+
 def run(*args):
     command = list(args[1:] if args[0] == "sudo" else args)
     tool = Path(command[0]).stem
+    name = {"brew": "Homebrew", "winget": "WinGet", "scoop": "Scoop"}.get(tool, tool)
     if tool == "mv":
         status("Install", "Moving RSCode to Applications")
     elif tool == "scoop" and command[1] == "bucket":
         status("Scoop", "Adding the Extras bucket")
     else:
-        status("Install", f"Installing RSCode with {tool}")
-    subprocess.run(args, check=True)
+        status("Install", f"Installing RSCode with {name}")
+
+    # Keep native transaction summaries and confirmation prompts visible.
+    if tool in ("apt-get", "dnf", "pacman", "flatpak", "snap", "mv"):
+        subprocess.run(args, check=True)
+    else:
+        execute(args, name)
 
 
 def macos(arch):
@@ -142,8 +197,13 @@ def macos(arch):
     with tempfile.TemporaryDirectory() as tmp:
         package = download(Path(tmp), arch, "zip")
         app = Path(tmp) / "RSCode.app"
-        subprocess.run(["ditto", "-x", "-k", package, tmp], check=True)
-        subprocess.run(["codesign", "--verify", "--deep", "--strict", app], check=True)
+        status("Extract", "Unpacking RSCode")
+        execute(["ditto", "-x", "-k", package, tmp], "Extraction")
+        status("Verify", "Checking the app signature")
+        execute(
+            ["codesign", "--verify", "--deep", "--strict", app],
+            "Signature verification",
+        )
         prefix = [] if os.access(destination.parent, os.W_OK) else ["sudo"]
         run(*prefix, "mv", "-n", app, destination)
         if app.exists():
@@ -169,16 +229,25 @@ def windows(arch):
         options = ["--id", WINGET_ID, "--exact", "--source", "winget"]
         if (
             subprocess.run(
-                ["winget", "show", *options], check=False, stdout=subprocess.DEVNULL
+                ["winget", "show", *options, "--disable-interactivity"],
+                check=False,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
             ).returncode
             == 0
         ):
-            run("winget", "install", *options)
+            run("winget", "install", *options, "--disable-interactivity")
             return "Open RSCode from Start."
         status("WinGet", "Package unavailable. Checking Scoop.")
     scoop = shutil.which("scoop")
     if scoop:
-        buckets = subprocess.check_output([scoop, "bucket", "list"], text=True, errors="replace")
+        buckets = subprocess.check_output(
+            [scoop, "bucket", "list"],
+            text=True,
+            errors="replace",
+            stderr=subprocess.DEVNULL,
+        )
         if not re.search(r"(?im)^\s*extras\s", buckets):
             run(scoop, "bucket", "add", "extras")
         run(scoop, "install", "extras/rscode")
@@ -200,20 +269,25 @@ def linux_method(distro):
     minimum = {"debian": 13, "ubuntu": 24}.get(name)
     if minimum and version.isdecimal() and int(version) >= minimum:
         return "deb"
+    if name == "arch" or "arch" in distro.get("ID_LIKE", "").split():
+        return "pacman"
     return {"fedora": "rpm", "nixos": "nix"}.get(name)
 
 
-def choose_method():
+def choose_method(*, include_pacman=True):
     print(paint("\n  Choose a package", BOLD_ORANGE))
     choices = [
         ("AppImage", "AppImage", "Local executable"),
         ("deb", "DEB", "Debian / Ubuntu"),
         ("rpm", "RPM", "Fedora"),
+        ("pacman", "Pacman", "Arch Linux"),
         ("flatpak", "Flatpak", "Preview for this user"),
         ("snap", "Snap", "Preview with classic access"),
         ("nix", "Nix", "Profile with flakes"),
     ]
     print()
+    if not include_pacman:
+        choices = [choice for choice in choices if choice[0] != "pacman"]
     compact = width() < 42
     offset = 5 if compact else 16
     for index, (method, label, description) in enumerate(choices, 1):
@@ -231,7 +305,8 @@ def choose_method():
         detail = textwrap.fill(description, width() - offset)
         detail = detail.replace("\n", "\n" + " " * offset)
         print(indent + (paint(detail, "2") if missing else detail))
-    prompt = "1-6 or q > " if width() < 30 else "Select 1-6 or q to quit > "
+    count = len(choices)
+    prompt = f"1-{count} or q > " if width() < 30 else f"Select 1-{count} or q to quit > "
     while True:
         answer = input(paint(f"\n  {prompt}", BOLD_ORANGE)).strip().lower()
         if answer == "q":
@@ -243,7 +318,7 @@ def choose_method():
                 return method
             status("Missing", f"Install {manager} first or choose another package.")
         else:
-            status("Error", "Enter a number from 1 to 6 or q to quit.")
+            status("Error", f"Enter a number from 1 to {count} or q to quit.")
 
 
 def linux(arch):
@@ -255,8 +330,16 @@ def linux(arch):
     method = linux_method(distro)
     if not method or not shutil.which(MANAGERS[method]):
         method = choose_method()
+    try:
+        return install_linux(arch, method)
+    except PacmanUnavailable as error:
+        status("Missing", str(error))
+        return install_linux(arch, choose_method(include_pacman=False))
+
+
+def install_linux(arch, method):
     manager = MANAGERS.get(method)
-    status("Package", {"deb": "DEB", "rpm": "RPM"}.get(method, method))
+    status("Package", {"deb": "DEB", "rpm": "RPM", "pacman": "Pacman"}.get(method, method))
     if method == "nix":
         run("nix", "profile", "install", f"github:{REPO}")
         return "Run rscode to start."
@@ -279,8 +362,11 @@ def linux(arch):
         package.chmod(0o644)
         package.parent.chmod(0o711)
         prefix = [] if os.geteuid() == 0 else ["sudo"]
-        flags = ["--classic", "--dangerous"] if method == "snap" else []
-        run(*prefix, manager, "install", *flags, package)
+        if method == "pacman":
+            run(*prefix, manager, "-U", package)
+        else:
+            flags = ["--classic", "--dangerous"] if method == "snap" else []
+            run(*prefix, manager, "install", *flags, package)
     return "Run rscode to start."
 
 

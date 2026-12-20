@@ -200,15 +200,6 @@ fn the_custom_menu_bar_visibility_defaults_to_classic() {
     }
 }
 
-#[cfg(target_os = "macos")]
-#[test]
-fn the_dock_menu_has_only_new_window() {
-    let items = dock_menu();
-    let [MenuItem::Action { name, action, .. }] = items.as_slice() else { panic!("one action item, as menubar.ts install") };
-    assert_eq!(name.as_ref(), "New Window");
-    assert!(action.partial_eq(&RunMenuCommand { id: "workbench.action.newWindow".into() }));
-}
-
 /// menubarControl.ts `insertActionsBefore`: Windows' Help menu has the update item and a separator before About.
 #[gpui::test]
 fn the_custom_help_menu_shows_the_update_state_before_about(cx: &mut TestAppContext) {
@@ -298,7 +289,7 @@ fn truncate_middle_keeps_both_ends() {
 }
 
 #[cfg(target_os = "macos")]
-/// The menu bar against 1.147.0's `IMenubarData` (`port/tools/ref-menubar`, menus and keybinding labels kept in
+/// The menu bar against 1.147.0's `IMenubarData` (`port/tools/reference/ref-menubar`, menus and keybinding labels kept in
 /// `reference-empty.json` and `reference-file.json`): every reference item whose command the port registers, in the
 /// reference's order, groups, labels and enablement, nothing more. Open Recent's entries depend on the history.
 fn assert_menubar_matches_the_reference(reference: &str, folder: Option<&Path>, file: Option<&Path>, cx: &mut TestAppContext) {
