@@ -2,7 +2,7 @@
 //! for 75 ms (`FILE_CHANGES_HANDLER_DELAY`), coalesced by watcher.ts `EventCoalescer`, matched against each
 //! watch's excludes, and reported with the path the watch was asked for (not its realpath, as `normalizePath`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -212,6 +212,7 @@ pub struct Watcher {
     restart_target: Arc<OnceLock<Polled>>,
     /// The thread `queue_watch` and `queue_unwatch` hand their requests to, started by the first.
     queue: Option<Sender<Queued>>,
+    pending: VecDeque<Queued>,
 }
 
 /// A request for the watcher's queue thread, run in the order it was queued.
@@ -272,7 +273,7 @@ impl Watcher {
         let batch_watches = watches.clone();
         let on_changes: OnChanges = Arc::new(Mutex::new(Some(Box::new(on_changes))));
         let batch_on_changes = on_changes.clone();
-        let watcher = Watcher { fs_events, watches, on_changes, errors, recursive_roots, restart_target, queue: None };
+        let watcher = Watcher { fs_events, watches, on_changes, errors, recursive_roots, restart_target, queue: None, pending: VecDeque::new() };
         let polled = watcher.polled();
         let _ = watcher.restart_target.set(polled.clone());
         std::thread::Builder::new().name("file-watcher".into()).spawn(move || deliver_batches(&receiver, &batch_watches, &batch_on_changes, &polled))?;
@@ -312,16 +313,53 @@ impl Watcher {
     }
 
     fn send(&mut self, request: Queued) {
-        if self.queue.is_none() {
-            let (queue, requests) = channel();
-            let registrar = self.registrar();
-            if let Err(error) = std::thread::Builder::new().name("file-watcher-queue".into()).spawn(move || run_queue(&requests, &registrar)) {
-                eprintln!("[File Watcher] {error}");
+        self.send_with(request, Self::start_queue);
+    }
+
+    fn start_queue(&self) -> std::io::Result<Sender<Queued>> {
+        let (queue, requests) = channel();
+        let registrar = self.registrar();
+        std::thread::Builder::new().name("file-watcher-queue".into()).spawn(move || run_queue(&requests, &registrar))?;
+        Ok(queue)
+    }
+
+    fn send_with(&mut self, request: Queued, mut start: impl FnMut(&Self) -> std::io::Result<Sender<Queued>>) {
+        // Retry once. If the OS still refuses a worker, keep the requests in order for the next
+        // call. A synchronous fallback could walk a whole workspace on the main thread.
+        let mut next = if self.pending.is_empty() {
+            request
+        } else {
+            self.pending.push_back(request);
+            self.pending.pop_front().unwrap()
+        };
+        for _ in 0..2 {
+            let queue = match self.queue.take().map(Ok).unwrap_or_else(|| start(self)) {
+                Ok(queue) => queue,
+                Err(error) => {
+                    self.queue_error(error);
+                    continue;
+                }
+            };
+            loop {
+                if let Err(error) = queue.send(next) {
+                    next = error.0;
+                    self.queue_error(std::io::Error::other("worker disconnected"));
+                    break;
+                }
+                let Some(request) = self.pending.pop_front() else {
+                    self.queue = Some(queue);
+                    return;
+                };
+                next = request;
             }
-            self.queue = Some(queue);
         }
-        // A queue whose thread could not start runs nothing, as a watch whose backend failed.
-        drop(self.queue.as_ref().expect("set above").send(request));
+        self.pending.push_front(next);
+    }
+
+    fn queue_error(&self, error: std::io::Error) {
+        let error = unexpected(notify::Error::generic(&format!("File watcher queue: {error}")));
+        eprintln!("[File Watcher] {error}");
+        report(&self.errors, &error);
     }
 
     /// Waits until the requests queued so far have run.
@@ -1820,6 +1858,52 @@ mod tests {
         std::fs::write(dir.join("back.txt"), "").unwrap();
         wait_for(&mut seen, &change(dir.join("back.txt").to_str().unwrap(), Added));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_queue_start_retries_without_waiting_for_a_walk() {
+        let mut watcher = Watcher::new(|_| {}).unwrap();
+        let path = std::env::current_dir().unwrap();
+        let request = Queued::Watch { id: 1, path: path.clone(), recursive: false, excludes: Vec::new() };
+        let watches = watcher.watches.clone();
+        let walking = watches.lock().unwrap();
+        let mut attempts = 0;
+        watcher.send_with(request, |watcher| {
+            attempts += 1;
+            if attempts == 1 { Err(std::io::Error::other("cannot start worker")) } else { watcher.start_queue() }
+        });
+        drop(walking);
+        assert_eq!(watcher.roots(), [path]);
+    }
+
+    #[test]
+    fn failed_queue_starts_preserve_request_order_until_recovery() {
+        let mut watcher = Watcher::new(|_| {}).unwrap();
+        let (errors, reported) = channel();
+        watcher.on_error(Arc::new(move |_| errors.send(()).unwrap()));
+        let path = std::env::current_dir().unwrap();
+        let request = Queued::Watch { id: 1, path: path.clone(), recursive: false, excludes: Vec::new() };
+        watcher.send_with(request, |_| Err(std::io::Error::other("cannot start worker")));
+        assert!(watcher.queue.is_none());
+        assert_eq!(reported.try_iter().count(), 2);
+        watcher.queue_watch(2, path.join("later"), false, Vec::new());
+        assert!(watcher.roots().contains(&path));
+        watcher.queue_unwatch(1);
+        assert_eq!(watcher.roots(), [path.join("later")]);
+    }
+
+    #[test]
+    fn a_disconnected_queue_retries_the_current_request() {
+        let mut watcher = Watcher::new(|_| {}).unwrap();
+        let (errors, reported) = channel();
+        watcher.on_error(Arc::new(move |_| errors.send(()).unwrap()));
+        watcher.queue = Some(channel().0);
+        let path = std::env::current_dir().unwrap();
+        watcher.queue_watch(1, path.clone(), false, Vec::new());
+        assert_eq!(watcher.roots(), [path]);
+        reported.try_recv().unwrap();
+        watcher.queue_unwatch(1);
+        assert!(watcher.roots().is_empty());
     }
 
     /// rscode#848, rscode#1079: `queue_watch` returns while another watch holds the watcher, as a recursive walk of a
