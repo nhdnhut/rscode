@@ -149,7 +149,7 @@ impl Runtime {
 
     fn runtime_args(self) -> &'static [&'static str] {
         match self {
-            // Node 22.10+ resolves require() of ESM-only packages through "module-sync" (git needs file-type); Bun 1.4.5 only with the flag.
+            // Git needs the "module-sync" export of file-type. Bun 1.4.5 needs the flag to resolve it.
             // Bun loads `.env` from its working directory, which is wherever the app was started: a project's
             // ANTHROPIC_*/OPENAI_*/AWS_* keys would reach every extension's process.env. Node and VS Code load none.
             Runtime::Bun => &["--conditions=module-sync", "--no-env-file"],
@@ -176,8 +176,8 @@ fn bun_supported(version_output: &str) -> bool {
     parse_version(version_output).is_some_and(|version| version >= MIN_BUN_VERSION)
 }
 
-/// The oldest Node the extension host falls back to: `module-sync` resolution of require() (see `runtime_args`).
-const MIN_NODE_VERSION: (u32, u32, u32) = (22, 10, 0);
+/// Node 22.12 enables `require(esm)` by default, which Git needs for `file-type` (see `runtime_args`).
+const MIN_NODE_VERSION: (u32, u32, u32) = (22, 12, 0);
 
 /// What `bun --version` says about a Bun.
 enum BunCheck {
@@ -1013,15 +1013,18 @@ mod tests {
         let crashing_bun = script("bun-sigill", "kill -ILL $$");
         let old_bun = script("bun-old", "echo 1.3.0");
         let node = script("node", "echo v22.12.0");
+        let node_22_11 = script("node-22-11", "echo v22.11.0");
         let old_node = script("node-old", "echo v20.0.0");
         let missing = dir.join("missing");
         let picked = pick_runtime(Runtime::Bun, &crashing_bun, &node);
+        let rejected = pick_runtime(Runtime::Bun, &crashing_bun, &node_22_11);
         let no_node = pick_runtime(Runtime::Bun, &crashing_bun, &old_node).unwrap_err().to_string();
         let no_bun = pick_runtime(Runtime::Bun, &missing, &missing).unwrap_err().to_string();
         let too_old = pick_runtime(Runtime::Bun, &old_bun, &node).unwrap_err().to_string();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(picked.unwrap(), Runtime::Node);
-        assert!(no_node.contains("--node") && no_node.contains("Node 22.10"), "{no_node}");
+        assert!(rejected.is_err(), "{rejected:?}");
+        assert!(no_node.contains("--node") && no_node.contains("Node 22.12"), "{no_node}");
         assert!(no_bun.contains("--node"), "{no_bun}");
         assert!(too_old.contains("found 1.3.0") && !too_old.contains("--node"), "{too_old}");
         assert_eq!(pick_runtime(Runtime::Node, &missing, &missing).unwrap(), Runtime::Node);
