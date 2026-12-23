@@ -178,6 +178,17 @@ fn windows_paths_stop_at_the_drive_and_show_backslashes() {
 /// home folder.
 #[gpui::test]
 fn a_tilde_typed_into_the_cleared_path_lists_the_home_folder(cx: &mut gpui::TestAppContext) {
+    // Re-run just this test without `HOME`; never change the test runner's shared environment.
+    if std::env::var_os("HOME").is_some() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "workbench::simple_file_dialog::tests::a_tilde_typed_into_the_cleared_path_lists_the_home_folder"])
+            .env_remove("HOME")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}{}", String::from_utf8_lossy(&output.stderr));
+        return;
+    }
     let dir = std::env::temp_dir().join(format!("code-gpui-simple-dialog-tilde-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("sub")).unwrap();
@@ -194,8 +205,8 @@ fn a_tilde_typed_into_the_cleared_path_lists_the_home_folder(cx: &mut gpui::Test
     });
     cx.run_until_parked();
     type_text(&workbench, cx, "~");
-    let home = workbench.read_with(cx, |workbench, _| workbench.preferred_home());
+    let home = std::env::home_dir().unwrap();
     let home = crate::quick_input::normalize_drive_letter(&home.to_string_lossy());
-    assert_eq!(shown(&workbench, cx).0, format!("{home}{}", std::path::MAIN_SEPARATOR));
+    assert_eq!(shown(&workbench, cx).0, format!("{}{}", home.trim_end_matches(std::path::MAIN_SEPARATOR), std::path::MAIN_SEPARATOR));
     std::fs::remove_dir_all(dir).unwrap();
 }
